@@ -85,6 +85,54 @@ The detection surface in routing security is flow-shaped and historical: route-c
 One pattern from telco work that I now check first: the most common self-inflicted incident is not an attack at all -- it is the network's own renumbering or dr-range announcement falling outside its ROA maxLength, blackholed by downstream ROV enforcers within minutes. RPKI turns a ROA into a production control, and production controls need change management.
 
 **If you take one thing from this: BGP trusts whatever your neighbor tells it, so your routing security is not what you validate -- it is what you refuse to accept, on every session, including the ones that have been quiet for years.**
+## The dialectic: the strongest defense, stated honestly
+
+The strongest routing defense I have reviewed in production: RPKI Origin Validation on every eBGP session with invalid routes rejected at the edge, RFC 9234 role enforcement so a provider cannot re-announce learned routes without the OTC attribute,. Stated that way, the accidental leak class dies at the first accepting edge and the hijack class dies at RPKI.
+
+The bypass evolution, each rung real. RPKI ROV validates origin AS, not path: the AS-path poisoning class, including the 2022 Twitter hijack where the valid origin was circumvented by a path ROV passed, rides through untouched. ROV also dies to ROA mismanagement -- max-length set too generously, or the ROA of a subsidiary nobody controls. RFC 9234 dies to partial deployment: OTC only protects where both sides enforce it, and the peer who never enabled the role becomes the propagation path. Max-prefix dies to the quiet leak: ten prefixes inside the limit are invisible to a guard tuned for thousands. And the strongest defense dies to time: every control is configuration someone must keep current with an AS graph that changes weekly. The defense genuinely holds against the accidental classes -- the majority of real incidents -- and holds partially against the deliberate ones. State that asymmetry in the report; do not hide it.
+
+## End-to-end trace: one announcement, from leak to outage
+
+Follow one artifact: a BGP UPDATE that takes a prefix offline.
+
+1. Origin. The leaking AS misconfigured during maintenance, originates the victim prefix and announces it to its provider.
+2. Propagation. The provider, without RPKI enforcement or prefix-lists, re-announces to peers and upstreams; the path is short, so best-path selection favors it globally. Transition: a local error becomes a global route.
+3. Acceptance. Resolvers and CDNs receive the update; BGP's policy-free diffusion does the rest within one convergence cycle. Transition: the route becomes the internet's answer for the prefix.
+4. Blackhole. The leaking AS has no route to the prefix's real hosts, so traffic forwarded on the false route dies at its edge.
+5. Detection. The victim's monitoring, if it pages on RPKI-invalid announcements of its own prefixes or on best-path changes from RouteViews/RIPE RIS, sees the hijack within minutes; without that, the first report is customer noise.
+6. Withdrawal. The leaking AS withdraws; convergence back takes another cycle, and route servers shed the false path at different speeds.
+
+## Actor tiers: the same prefix, three opponents
+
+Script kiddie: runs a VPS with BIRD and announces a hijacked prefix with no AS-path craft, tripping every RPKI-invalid alarm within minutes -- the tier caught by default dashboards.
+
+Organized intrusion set: hijacks with a valid-looking path through a cooperating or compromised AS, announces only to route servers with selective export, and times the hijack to a maintenance window. The only visibility is a best-path change from a plausible path, seen by someone watching their own prefixes' collectors.
+
+Advanced actor: does not hijack at all; they shape. A slow de-preferencing of a competitor's path, a targeted route refresh, or exploitation of a policy relationship to make traffic take a path they can observe. No invalid announcement exists anywhere in the telemetry -- the attack lives in BGP's legitimate state space, detectable only through per-AS path stability baselines over months.
+
+## Detection engineering artifact: a routing-specific watch rule
+
+Route hijack detection lives outside the SIEM, in the collector feeds. The rule I run, expressed in the GoBGP/ExaBGP-style policy that most NRENs implement:
+
+```
+define PREFIX_SET = [ 203.0.113.0/24, 198.51.100.0/24 ]
+protocol bgp monitor {
+  ipv4 {
+    import filter {
+      if net in PREFIX_SET && bgp_path.first != MY_ASN
+         && !bgp_path.contains(PEER_ASN) then
+        print "HIJACK-ALERT ", net, " path ", bgp_path, " ", current_time;
+      reject;
+    };
+  };
+}
+```
+
+False-positive budget: my own announcements have MY_ASN first and pass the filter; the real noise is siblings and customers sharing the aggregate -- three to five ASNs enumerated from the LOAs. What survives is zero-to-two alerts per year, each worth a page. Cost is maintaining PREFIX_SET against the addressing plan, a quarterly review at worst. The honest limitation: this catches origination anomalies, not path-shaping, because the space of valid paths is too large to alert on -- that surface belongs to baselines, not rules.
+
+## What I would hunt next
+
+ROA lifecycle: I would hunt ROAs whose max-length or validity window no longer matches the addressing plan, because the dead ROA is the hole ROV waves traffic through. OTC deployment map: which of my peers and providers actually enforce the role attribute, probed by test announcements in a lab peering, because the enforcement map is the real blast radius.
 
 ---
 
