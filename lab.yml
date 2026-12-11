@@ -1,0 +1,29 @@
+# Lab: BGP message lab with exaBGP
+# Scope: local lab peering on loopback only. The POC's default mode is
+# print-only; the --feed mode targets the exaBGP peer in this compose file.
+#
+# What it reproduces:
+#   python3 v5-poc/bgp-routing-security-poc.py
+#   -> OPEN/UPDATE builds + hexdumps, filter test, 1 HIJACK-ALERT
+#   docker compose -f v5-lab/bgp-routing-security-lab.yml up -d
+#   python3 v5-poc/bgp-routing-security-poc.py --feed 127.0.0.1 5000
+#   -> exaBGP logs the UPDATE; its API log shows the announcement received
+#
+# Optional origin-validation lab (20 min): add a routinator container and
+# a FRR peer with `bgp bestpath prefix-validate` to watch an RPKI-invalid
+# announcement get filtered at the edge -- the difference between a
+# validation dashboard and a control.
+#
+# Nothing here touches the internet: exaBGP has no upstream neighbor.
+services:
+  exabgp:
+    image: exabgp/exabgp:4
+    environment:
+      - exabgp_daemon_daemonize=false
+      - exabgp_log_level=INFO
+    volumes:
+      - ./bgp-routing-security-lab/exabgp.conf:/etc/exabgp/exabgp.conf:ro
+    command: exabgp /etc/exabgp/exabgp.conf
+    ports:
+      - "127.0.0.1:5000:5000"   # exaBGP text API (the POC's feed target)
+    # exaBGP listens on TCP 179 for BGP; the POC connects as peer 65010.
